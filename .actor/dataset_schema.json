@@ -15,6 +15,39 @@
             "domain": {
                 "type": "string"
             },
+            "hostname": {
+                "type": "string"
+            },
+            "rootDomain": {
+                "type": "string"
+            },
+            "businessName": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "businessCategory": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "businessAddress": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "businessMode": {
+                "type": "string",
+                "enum": [
+                    "local-service",
+                    "ecommerce",
+                    "b2b-saas",
+                    "general"
+                ]
+            },
             "opportunityScore": {
                 "type": "integer",
                 "minimum": 0,
@@ -30,6 +63,64 @@
             },
             "pitchSummary": {
                 "type": "string"
+            },
+            "recommendedServices": {
+                "type": "string"
+            },
+            "isRunningAds": {
+                "type": "boolean"
+            },
+            "adPixels": {
+                "type": "string"
+            },
+            "topIssues": {
+                "type": "string"
+            },
+            "contactEmails": {
+                "type": "string"
+            },
+            "contactPhones": {
+                "type": "string"
+            },
+            "facebookUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "instagramUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "linkedinUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "twitterUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "youtubeUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "tiktokUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "socialProfilesCount": {
+                "type": "integer",
+                "minimum": 0
             },
             "isReachable": {
                 "type": "boolean"
@@ -52,9 +143,18 @@
                     "null"
                 ]
             },
+            "hasHsts": {
+                "type": "boolean"
+            },
             "responseTimeMs": {
                 "type": [
                     "integer",
+                    "null"
+                ]
+            },
+            "htmlSizeKb": {
+                "type": [
+                    "number",
                     "null"
                 ]
             },
@@ -73,6 +173,12 @@
             "hasQuoteForm": {
                 "type": "boolean"
             },
+            "hasDemoForm": {
+                "type": "boolean"
+            },
+            "formProviders": {
+                "type": "string"
+            },
             "hasLiveChat": {
                 "type": "boolean"
             },
@@ -84,12 +190,6 @@
             },
             "hasEmailLink": {
                 "type": "boolean"
-            },
-            "contactPhones": {
-                "type": "string"
-            },
-            "contactEmails": {
-                "type": "string"
             },
             "brokenLinksCount": {
                 "type": [
@@ -112,10 +212,54 @@
             "hasFavicon": {
                 "type": "boolean"
             },
+            "hasCanonicalTag": {
+                "type": "boolean"
+            },
+            "homepageNoindex": {
+                "type": "boolean"
+            },
+            "hasSchemaMarkup": {
+                "type": "boolean"
+            },
+            "schemaTypes": {
+                "type": "string"
+            },
+            "hasRobotsTxt": {
+                "type": [
+                    "boolean",
+                    "null"
+                ]
+            },
+            "hasSitemapXml": {
+                "type": [
+                    "boolean",
+                    "null"
+                ]
+            },
+            "sitemapUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "robotsBlocksAll": {
+                "type": [
+                    "boolean",
+                    "null"
+                ]
+            },
+            "imagesTotal": {
+                "type": "integer",
+                "minimum": 0
+            },
+            "imagesMissingAlt": {
+                "type": "integer",
+                "minimum": 0
+            },
             "hasAnalytics": {
                 "type": "boolean"
             },
-            "analyticsTools": {
+            "analyticsProviders": {
                 "type": "string"
             },
             "outdatedCopyright": {
@@ -130,31 +274,95 @@
             "detectedPlatform": {
                 "type": "string"
             },
-            "pagesAnalyzed": {
-                "type": "integer"
-            },
-            "topIssues": {
+            "techStack": {
                 "type": "string"
+            },
+            "pagesAnalyzed": {
+                "type": "integer",
+                "minimum": 0
             },
             "analyzedAt": {
                 "type": "string"
             },
-            "issues": {
-                "type": "array"
-            },
-            "brokenLinks": {
-                "type": "array"
-            },
-            "analyzedPages": {
-                "type": "array"
-            },
             "analysisNotes": {
                 "type": "string"
+            },
+            "issues": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "code": {
+                            "type": "string"
+                        },
+                        "severity": {
+                            "type": "string",
+                            "enum": [
+                                "critical",
+                                "high",
+                                "medium",
+                                "low",
+                                "info"
+                            ]
+                        },
+                        "title": {
+                            "type": "string"
+                        },
+                        "evidence": {
+                            "type": "string"
+                        },
+                        "points": {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    "required": [
+                        "code",
+                        "severity",
+                        "title",
+                        "evidence",
+                        "points"
+                    ]
+                }
+            },
+            "brokenLinks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "url": {
+                            "type": "string"
+                        },
+                        "status": {
+                            "type": [
+                                "integer",
+                                "string"
+                            ]
+                        },
+                        "foundOnPage": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "url",
+                        "status",
+                        "foundOnPage"
+                    ]
+                }
+            },
+            "analyzedPages": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                }
             }
         },
         "required": [
             "inputUrl",
             "domain",
+            "hostname",
+            "rootDomain",
+            "businessMode",
             "opportunityScore",
             "priorityTier",
             "pitchSummary",
@@ -165,29 +373,19 @@
     "views": {
         "overview": {
             "title": "Opportunities overview",
-            "description": "One row per website, sortable by Opportunity Score.",
+            "description": "One row per website: score, tier, ad spend signal, recommended services and pitch.",
             "transformation": {
                 "fields": [
                     "domain",
+                    "businessName",
                     "opportunityScore",
                     "priorityTier",
+                    "isRunningAds",
+                    "recommendedServices",
                     "pitchSummary",
-                    "finalUrl",
-                    "isReachable",
-                    "httpStatus",
-                    "usesHttps",
-                    "hasMobileViewport",
-                    "hasContactForm",
-                    "hasQuoteForm",
-                    "hasOnlineBooking",
-                    "bookingProviders",
-                    "hasLiveChat",
-                    "brokenLinksCount",
-                    "responseTimeMs",
-                    "copyrightYear",
-                    "detectedPlatform",
-                    "contactPhones",
                     "contactEmails",
+                    "contactPhones",
+                    "detectedPlatform",
                     "topIssues"
                 ]
             },
@@ -198,6 +396,10 @@
                         "label": "Domain",
                         "format": "text"
                     },
+                    "businessName": {
+                        "label": "Business",
+                        "format": "text"
+                    },
                     "opportunityScore": {
                         "label": "Score",
                         "format": "number"
@@ -206,13 +408,160 @@
                         "label": "Tier",
                         "format": "text"
                     },
+                    "isRunningAds": {
+                        "label": "Running ads",
+                        "format": "boolean"
+                    },
+                    "recommendedServices": {
+                        "label": "Recommended services",
+                        "format": "text"
+                    },
                     "pitchSummary": {
                         "label": "Pitch summary",
                         "format": "text"
                     },
-                    "finalUrl": {
-                        "label": "Final URL",
+                    "contactEmails": {
+                        "label": "Emails",
+                        "format": "text"
+                    },
+                    "contactPhones": {
+                        "label": "Phones",
+                        "format": "text"
+                    },
+                    "detectedPlatform": {
+                        "label": "Platform",
+                        "format": "text"
+                    },
+                    "topIssues": {
+                        "label": "Top issues",
+                        "format": "text"
+                    }
+                }
+            }
+        },
+        "leads": {
+            "title": "Lead & contact details",
+            "description": "Business identity, emails, phones, social profiles and the marketing tools each site uses.",
+            "transformation": {
+                "fields": [
+                    "businessName",
+                    "domain",
+                    "businessCategory",
+                    "businessAddress",
+                    "contactEmails",
+                    "contactPhones",
+                    "facebookUrl",
+                    "instagramUrl",
+                    "linkedinUrl",
+                    "twitterUrl",
+                    "youtubeUrl",
+                    "tiktokUrl",
+                    "bookingProviders",
+                    "chatProviders",
+                    "adPixels",
+                    "analyticsProviders"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "businessName": {
+                        "label": "Business",
+                        "format": "text"
+                    },
+                    "domain": {
+                        "label": "Domain",
+                        "format": "text"
+                    },
+                    "businessCategory": {
+                        "label": "Category",
+                        "format": "text"
+                    },
+                    "businessAddress": {
+                        "label": "Address",
+                        "format": "text"
+                    },
+                    "contactEmails": {
+                        "label": "Emails",
+                        "format": "text"
+                    },
+                    "contactPhones": {
+                        "label": "Phones",
+                        "format": "text"
+                    },
+                    "facebookUrl": {
+                        "label": "Facebook",
                         "format": "link"
+                    },
+                    "instagramUrl": {
+                        "label": "Instagram",
+                        "format": "link"
+                    },
+                    "linkedinUrl": {
+                        "label": "LinkedIn",
+                        "format": "link"
+                    },
+                    "twitterUrl": {
+                        "label": "X / Twitter",
+                        "format": "link"
+                    },
+                    "youtubeUrl": {
+                        "label": "YouTube",
+                        "format": "link"
+                    },
+                    "tiktokUrl": {
+                        "label": "TikTok",
+                        "format": "link"
+                    },
+                    "bookingProviders": {
+                        "label": "Booking tools",
+                        "format": "text"
+                    },
+                    "chatProviders": {
+                        "label": "Live chat",
+                        "format": "text"
+                    },
+                    "adPixels": {
+                        "label": "Ad pixels",
+                        "format": "text"
+                    },
+                    "analyticsProviders": {
+                        "label": "Analytics",
+                        "format": "text"
+                    }
+                }
+            }
+        },
+        "technical": {
+            "title": "Technical & SEO audit",
+            "description": "HTTPS/HSTS, mobile, speed, crawlability (robots/sitemap), schema, canonical, alt text and broken links.",
+            "transformation": {
+                "fields": [
+                    "domain",
+                    "isReachable",
+                    "httpStatus",
+                    "usesHttps",
+                    "hasHsts",
+                    "hasMobileViewport",
+                    "responseTimeMs",
+                    "htmlSizeKb",
+                    "hasRobotsTxt",
+                    "hasSitemapXml",
+                    "hasSchemaMarkup",
+                    "hasCanonicalTag",
+                    "imagesMissingAlt",
+                    "brokenLinksCount",
+                    "outdatedCopyright",
+                    "copyrightYear",
+                    "detectedPlatform"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "domain": {
+                        "label": "Domain",
+                        "format": "text"
                     },
                     "isReachable": {
                         "label": "Reachable",
@@ -226,37 +575,49 @@
                         "label": "HTTPS",
                         "format": "boolean"
                     },
+                    "hasHsts": {
+                        "label": "HSTS",
+                        "format": "boolean"
+                    },
                     "hasMobileViewport": {
                         "label": "Mobile viewport",
                         "format": "boolean"
                     },
-                    "hasContactForm": {
-                        "label": "Contact form",
+                    "responseTimeMs": {
+                        "label": "Load (ms)",
+                        "format": "number"
+                    },
+                    "htmlSizeKb": {
+                        "label": "HTML (KB)",
+                        "format": "number"
+                    },
+                    "hasRobotsTxt": {
+                        "label": "robots.txt",
                         "format": "boolean"
                     },
-                    "hasQuoteForm": {
-                        "label": "Quote form",
+                    "hasSitemapXml": {
+                        "label": "Sitemap",
                         "format": "boolean"
                     },
-                    "hasOnlineBooking": {
-                        "label": "Online booking",
+                    "hasSchemaMarkup": {
+                        "label": "Schema",
                         "format": "boolean"
                     },
-                    "bookingProviders": {
-                        "label": "Booking tools",
-                        "format": "text"
-                    },
-                    "hasLiveChat": {
-                        "label": "Live chat",
+                    "hasCanonicalTag": {
+                        "label": "Canonical",
                         "format": "boolean"
+                    },
+                    "imagesMissingAlt": {
+                        "label": "Images w/o alt",
+                        "format": "number"
                     },
                     "brokenLinksCount": {
                         "label": "Broken links",
                         "format": "number"
                     },
-                    "responseTimeMs": {
-                        "label": "Load (ms)",
-                        "format": "number"
+                    "outdatedCopyright": {
+                        "label": "Outdated ©",
+                        "format": "boolean"
                     },
                     "copyrightYear": {
                         "label": "© year",
@@ -264,18 +625,6 @@
                     },
                     "detectedPlatform": {
                         "label": "Platform",
-                        "format": "text"
-                    },
-                    "contactPhones": {
-                        "label": "Phones",
-                        "format": "text"
-                    },
-                    "contactEmails": {
-                        "label": "Emails",
-                        "format": "text"
-                    },
-                    "topIssues": {
-                        "label": "Top issues",
                         "format": "text"
                     }
                 }

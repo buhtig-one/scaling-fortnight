@@ -1,25 +1,36 @@
 /**
  * Orchestrates the per-website audit on top of ONE shared CheerioCrawler:
- *   homepage -> (fallbacks for www / plain HTTP) -> high-signal internal pages -> broken-link check -> score.
+ *   homepage -> (fallbacks for www / plain HTTP) -> high-signal pages on the SAME host
+ *            \-> in parallel: robots.txt + sitemap.xml + GTM container, homepage broken-link checks
+ *   -> remaining link checks -> aggregate -> niche-aware score.
  *
  * Sites are fed into the crawler on demand (keepAlive mode), so the caller controls how many websites
  * are in flight and can stop scheduling new ones at any time (e.g. when the PPE budget runs out).
  */
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import { Readable } from 'node:stream';
 
 import * as cheerio from 'cheerio';
 import { CheerioCrawler, type CheerioCrawlingContext, log, Logger, LogLevel, type ProxyConfiguration } from 'crawlee';
+import type { CountryCode } from 'libphonenumber-js/max';
 
-import type { BrokenLink, DatasetOutput, PageSignals, ScoreResult, SiteSignals, SiteTarget } from '../types.js';
-import { canonicalizeUrl, getRootDomain, isSameSite, selectCandidatePages } from '../utils/url.js';
+import type { BrokenLink, BusinessMode, DatasetOutput, PageCategory, PageKind, PageSignals, SiteFilesResult, SiteTarget } from '../types.js';
+import { createTextFetcher } from '../utils/http.js';
+import { canonicalizeUrl, getRootDomain, hostKey, isSameHost, selectCandidatePages } from '../utils/url.js';
+import { aggregateSignals, buildDatasetRow, unreachableSignals } from './aggregate.js';
 import { analyzePage, extractLinks } from './detectors.js';
-import { checkLinks, createGotFetcher, type LinkFetcher, type LinkToCheck, selectLinksToCheck } from './linkChecker.js';
+import { checkLinks, createGotFetcher, type LinkCheckResult, type LinkFetcher, type LinkToCheck, selectLinksToCheck } from './linkChecker.js';
 import { scoreSite } from './scorer.js';
+import { fetchSiteFiles, type TextFetcher, unknownSiteFiles } from './siteFiles.js';
+
+export { aggregateSignals, buildDatasetRow, unreachableSignals } from './aggregate.js';
 
 /** Hard cap on HTML bytes parsed per page; protects 512 MB runs from multi-megabyte pages. */
 export const MAX_HTML_BYTES = 2 * 1024 * 1024;
+/** robots.txt / sitemap.xml / GTM container timeout. */
+export const SIDE_FETCH_TIMEOUT_SECS = 5;
+/** Per-request timeout for broken-link checks. */
+export const LINK_CHECK_TIMEOUT_SECS = 6;
 
 export interface AnalyzerOptions {
     maxPagesPerSite: number;
@@ -27,9 +38,12 @@ export interface AnalyzerOptions {
     maxLinksToCheckPerSite: number;
     requestTimeoutSecs: number;
     maxConcurrency: number;
+    businessMode?: BusinessMode;
     proxyConfiguration?: ProxyConfiguration;
     /** Injectable for tests. */
     linkFetcher?: LinkFetcher;
+    /** Injectable for tests. */
+    textFetcher?: TextFetcher;
     /** Injectable for tests. */
     now?: () => Date;
 }
@@ -39,6 +53,7 @@ type PageRole = 'homepage' | 'page';
 interface RequestUserData {
     siteId: string;
     role: PageRole;
+    category?: PageCategory;
     [key: string]: unknown;
 }
 
@@ -47,6 +62,7 @@ interface HomepageInfo {
     finalUrl: string;
     status: number;
     responseTimeMs: number;
+    headers: Record<string, string | string[] | undefined>;
     signals: PageSignals;
 }
 
@@ -68,30 +84,39 @@ interface SiteState {
     lastHomepageUrl: string | null;
     lastHomepageElapsed: number | null;
     homepage: HomepageInfo | null;
-    siteDomain: string;
+    /** Exact host key (no `www.`) the crawl is locked to once the homepage has been analyzed. */
+    siteHost: string;
+    rootDomain: string;
+    country: CountryCode | undefined;
     pages: PageSignals[];
     failedPages: FailedPage[];
+    /** Canonical URLs crawled or queued for crawling (never re-checked as links). */
+    queued: Set<string>;
+    siteFiles: Promise<SiteFilesResult> | null;
+    earlyLinks: { urls: Set<string>; promise: Promise<LinkCheckResult> } | null;
     unreachable: { status: number | null; error: string; blocked: boolean } | null;
     watchdog: NodeJS.Timeout | null;
     resolve: (row: DatasetOutput) => void;
 }
 
-/** Truncates a response stream after `maxBytes`, so oversized pages never balloon memory. */
-function capStream(source: IncomingMessage, maxBytes: number): Readable {
-    async function* limited(): AsyncGenerator<Buffer> {
-        let total = 0;
-        for await (const chunk of source as AsyncIterable<Buffer | string>) {
-            const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-            if (total + buf.length >= maxBytes) {
-                yield buf.subarray(0, Math.max(0, maxBytes - total));
-                source.destroy();
-                return;
-            }
-            total += buf.length;
-            yield buf;
+/** Reads at most `maxBytes` of a response stream; oversized pages never balloon memory. */
+async function readCappedBody(source: IncomingMessage, maxBytes: number): Promise<{ body: string; bytes: number; truncated: boolean }> {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let truncated = false;
+    for await (const chunk of source as AsyncIterable<Buffer | string>) {
+        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        if (total + buf.length > maxBytes) {
+            chunks.push(buf.subarray(0, maxBytes - total));
+            total = maxBytes;
+            truncated = true;
+            break;
         }
+        chunks.push(buf);
+        total += buf.length;
     }
-    return Readable.from(limited());
+    if (truncated) source.destroy();
+    return { body: new TextDecoder('utf-8').decode(Buffer.concat(chunks, total)), bytes: total, truncated };
 }
 
 /**
@@ -113,18 +138,24 @@ class ConciseCrawlerLogger extends Logger {
             return;
         }
         if (message.startsWith('Reclaiming failed request')) {
-            this.inner._log(LogLevel.DEBUG, `Retrying ${url}: ${describeError(new Error(message))}`, undefined, undefined, opts);
+            // Downgraded to DEBUG, so only print it when the run is actually logging at DEBUG level.
+            if (log.getLevel() >= LogLevel.DEBUG) this.inner._log(LogLevel.DEBUG, `Retrying ${url}: ${describeError(new Error(message))}`, undefined, undefined, opts);
             return;
         }
         this.inner._log(level, message, data, exception, opts);
     }
 }
 
-/** CheerioCrawler that caps the HTML body before parsing. */
-class CappedCheerioCrawler extends CheerioCrawler {
-    protected override async _parseHTML(response: IncomingMessage, isXml: boolean, crawlingContext: CheerioCrawlingContext) {
-        const capped = capStream(response, MAX_HTML_BYTES) as unknown as IncomingMessage;
-        return super._parseHTML(capped, isXml, crawlingContext);
+/**
+ * CheerioCrawler that caps the HTML body and skips crawlee's own (double) DOM parse: we parse each page exactly
+ * once with Cheerio in the request handler, which roughly thirds the CPU and memory spent per page.
+ */
+class LeanCheerioCrawler extends CheerioCrawler {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    protected override async _parseHTML(response: IncomingMessage, _isXml: boolean, crawlingContext: CheerioCrawlingContext): Promise<any> {
+        const { body, bytes, truncated } = await readCappedBody(response, MAX_HTML_BYTES);
+        if (truncated) (crawlingContext.response as unknown as { destroy?: () => void } | undefined)?.destroy?.();
+        return { body, htmlBytes: bytes, htmlTruncated: truncated };
     }
 }
 
@@ -163,205 +194,43 @@ function isNonRetryableNetworkError(error: unknown): boolean {
     return reason.startsWith('DNS lookup failed') || reason.startsWith('SSL') || reason.startsWith('Connection refused') || reason.startsWith('Homepage is not HTML');
 }
 
-const uniq = (values: Iterable<string>): string[] => [...new Set(values)];
-
-/**
- * Builds site-level signals from per-page signals. Pure; exported for unit tests.
- */
-export function aggregateSignals(input: {
-    homepage: { finalUrl: string; status: number; responseTimeMs: number; signals: PageSignals };
-    pages: readonly PageSignals[];
-    brokenLinks: BrokenLink[];
-    brokenLinksChecked: boolean;
-    linksChecked: number;
-    httpsFallbackReason: string | null;
-    currentYear: number;
-    inputDomain?: string;
-    failedPages?: number;
-}): SiteSignals {
-    const { homepage, pages, currentYear } = input;
-    const all = [homepage.signals, ...pages.filter((p) => p !== homepage.signals)];
-    const home = homepage.signals;
-
-    const bookingProviders = uniq(all.flatMap((p) => p.bookingProviders));
-    const bookingPage = all.find((p) => p.bookingProviders.length > 0) ?? all.find((p) => p.hasBookingWidgetOnBookingPath);
-    const contactPage = all.find((p) => p.hasContactForm);
-    const quotePage = all.find((p) => p.hasQuoteForm);
-    const chatProviders = uniq(all.flatMap((p) => p.chatProviders));
-    const analyticsTools = uniq(all.flatMap((p) => p.analyticsTools));
-    const phones = uniq(all.flatMap((p) => p.telLinks)).slice(0, 10);
-    const emails = uniq(all.flatMap((p) => p.mailtoLinks)).slice(0, 10);
-
-    const copyrightYear = home.copyrightYear ?? all.map((p) => p.copyrightYear).find((y): y is number => y !== null) ?? null;
-    const platform = home.platform ?? all.map((p) => p.platform).find((p): p is string => p !== null) ?? 'Custom/Unknown';
-
-    const analysisNotes: string[] = [];
-    if (home.visibleTextLength < 150) {
-        analysisNotes.push('Homepage has very little server-rendered text (likely JavaScript-rendered); form, booking and chat detection may be incomplete.');
-    }
-    if (home.htmlTruncated) analysisNotes.push('Homepage HTML exceeded 2 MB and was truncated before analysis.');
-    const finalDomain = getRootDomain(new URL(homepage.finalUrl).hostname);
-    if (input.inputDomain && finalDomain !== input.inputDomain) analysisNotes.push(`Input domain ${input.inputDomain} redirects to ${finalDomain}.`);
-    if (input.failedPages) analysisNotes.push(`${input.failedPages} internal page(s) could not be fetched.`);
-
-    return {
-        isReachable: true,
-        accessBlocked: false,
-        httpStatus: homepage.status,
-        finalUrl: homepage.finalUrl,
-        usesHttps: homepage.finalUrl.toLowerCase().startsWith('https://'),
-        responseTimeMs: homepage.responseTimeMs,
-        errorMessage: null,
-        httpsFallbackReason: input.httpsFallbackReason,
-        hasMobileViewport: home.hasMobileViewport,
-        hasOnlineBooking: bookingProviders.length > 0 || all.some((p) => p.hasBookingWidgetOnBookingPath),
-        bookingProviders,
-        bookingEvidence: bookingPage ? bookingPage.url : null,
-        hasContactForm: Boolean(contactPage),
-        contactFormEvidence: contactPage ? contactPage.url : null,
-        hasQuoteForm: Boolean(quotePage),
-        quoteFormEvidence: quotePage ? quotePage.url : null,
-        hasLiveChat: chatProviders.length > 0,
-        chatProviders,
-        hasClickToCall: phones.length > 0,
-        hasEmailLink: emails.length > 0,
-        contactPhones: phones,
-        contactEmails: emails,
-        hasTitle: home.hasTitle,
-        hasMetaDescription: home.hasMetaDescription,
-        hasH1: home.hasH1,
-        hasOpenGraph: home.hasOpenGraph,
-        hasFavicon: home.hasFavicon,
-        hasAnalytics: analyticsTools.length > 0,
-        analyticsTools,
-        copyrightYear,
-        outdatedCopyright: copyrightYear !== null && copyrightYear < currentYear - 2,
-        detectedPlatform: platform,
-        pagesAnalyzed: all.length,
-        analyzedPageUrls: all.map((p) => p.url),
-        brokenLinksChecked: input.brokenLinksChecked,
-        brokenLinks: input.brokenLinks,
-        linksChecked: input.linksChecked,
-        analysisNotes,
-    };
-}
-
-/** Signals for a site whose homepage could not be analyzed. */
-export function unreachableSignals(input: {
-    finalUrl: string | null;
-    status: number | null;
-    error: string;
-    blocked: boolean;
-    responseTimeMs: number | null;
-    httpsFallbackReason: string | null;
-}): SiteSignals {
-    return {
-        isReachable: false,
-        accessBlocked: input.blocked,
-        httpStatus: input.status,
-        finalUrl: input.finalUrl,
-        usesHttps: null,
-        responseTimeMs: input.responseTimeMs,
-        errorMessage: input.error,
-        httpsFallbackReason: input.httpsFallbackReason,
-        hasMobileViewport: false,
-        hasOnlineBooking: false,
-        bookingProviders: [],
-        bookingEvidence: null,
-        hasContactForm: false,
-        contactFormEvidence: null,
-        hasQuoteForm: false,
-        quoteFormEvidence: null,
-        hasLiveChat: false,
-        chatProviders: [],
-        hasClickToCall: false,
-        hasEmailLink: false,
-        contactPhones: [],
-        contactEmails: [],
-        hasTitle: false,
-        hasMetaDescription: false,
-        hasH1: false,
-        hasOpenGraph: false,
-        hasFavicon: false,
-        hasAnalytics: false,
-        analyticsTools: [],
-        copyrightYear: null,
-        outdatedCopyright: false,
-        detectedPlatform: 'Unknown',
-        pagesAnalyzed: 0,
-        analyzedPageUrls: [],
-        brokenLinksChecked: false,
-        brokenLinks: [],
-        linksChecked: 0,
-        analysisNotes: [],
-    };
-}
-
-/** Flattens signals + score into the CSV-friendly dataset row. */
-export function buildDatasetRow(target: SiteTarget, signals: SiteSignals, score: ScoreResult, analyzedAt: Date): DatasetOutput {
-    return {
-        inputUrl: target.inputUrl,
-        finalUrl: signals.finalUrl,
-        domain: signals.finalUrl ? getRootDomain(new URL(signals.finalUrl).hostname) : target.domain,
-        opportunityScore: score.opportunityScore,
-        priorityTier: score.priorityTier,
-        pitchSummary: score.pitchSummary,
-        isReachable: signals.isReachable,
-        httpStatus: signals.httpStatus,
-        errorMessage: signals.errorMessage,
-        usesHttps: signals.usesHttps,
-        responseTimeMs: signals.responseTimeMs,
-        hasMobileViewport: signals.hasMobileViewport,
-        hasOnlineBooking: signals.hasOnlineBooking,
-        bookingProviders: signals.bookingProviders.join(', '),
-        hasContactForm: signals.hasContactForm,
-        hasQuoteForm: signals.hasQuoteForm,
-        hasLiveChat: signals.hasLiveChat,
-        chatProviders: signals.chatProviders.join(', '),
-        hasClickToCall: signals.hasClickToCall,
-        hasEmailLink: signals.hasEmailLink,
-        contactPhones: signals.contactPhones.join(', '),
-        contactEmails: signals.contactEmails.join(', '),
-        brokenLinksCount: signals.brokenLinksChecked ? signals.brokenLinks.length : null,
-        hasTitle: signals.hasTitle,
-        hasMetaDescription: signals.hasMetaDescription,
-        hasH1: signals.hasH1,
-        hasOpenGraph: signals.hasOpenGraph,
-        hasFavicon: signals.hasFavicon,
-        hasAnalytics: signals.hasAnalytics,
-        analyticsTools: signals.analyticsTools.join(', '),
-        outdatedCopyright: signals.outdatedCopyright,
-        copyrightYear: signals.copyrightYear,
-        detectedPlatform: signals.detectedPlatform,
-        pagesAnalyzed: signals.pagesAnalyzed,
-        topIssues: score.topIssues,
-        analyzedAt: analyzedAt.toISOString(),
-        issues: score.issues,
-        brokenLinks: signals.brokenLinks,
-        analyzedPages: signals.analyzedPageUrls,
-        analysisNotes: signals.analysisNotes.join(' '),
-    };
+/** Resolves to the promise's value, or `null` if it does not settle within `ms`. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 export class SiteAnalyzer {
     private readonly options: AnalyzerOptions;
+    private readonly mode: BusinessMode;
     private readonly sites = new Map<string, SiteState>();
     private readonly startTimes = new Map<string, number>();
     private readonly runNonce = randomUUID().slice(0, 8);
-    private readonly crawler: CappedCheerioCrawler;
+    private readonly crawler: LeanCheerioCrawler;
     private readonly linkFetcher: LinkFetcher;
+    private readonly textFetcher: TextFetcher;
+    private readonly linkTimeoutMs: number;
+    private readonly sideTimeoutMs: number;
     private readonly now: () => Date;
     private runPromise: Promise<unknown> | null = null;
     private siteCounter = 0;
 
     constructor(options: AnalyzerOptions) {
         this.options = options;
+        this.mode = options.businessMode ?? 'local-service';
         this.now = options.now ?? (() => new Date());
+        this.linkTimeoutMs = Math.min(LINK_CHECK_TIMEOUT_SECS, options.requestTimeoutSecs) * 1000;
+        this.sideTimeoutMs = Math.min(SIDE_FETCH_TIMEOUT_SECS, options.requestTimeoutSecs) * 1000;
         const proxy = options.proxyConfiguration;
-        this.linkFetcher = options.linkFetcher ?? createGotFetcher(proxy ? async () => proxy.newUrl() : undefined);
+        const proxyUrl = proxy ? async () => proxy.newUrl() : undefined;
+        this.linkFetcher = options.linkFetcher ?? createGotFetcher(proxyUrl);
+        this.textFetcher = options.textFetcher ?? createTextFetcher(proxyUrl);
 
         const requestConcurrency = Math.min(Math.max(options.maxConcurrency * 3, 3), 60);
-        this.crawler = new CappedCheerioCrawler({
+        this.crawler = new LeanCheerioCrawler({
             proxyConfiguration: proxy,
             log: log.child({ prefix: 'Crawler', logger: new ConciseCrawlerLogger(log.getOptions().logger) }),
             keepAlive: true,
@@ -404,8 +273,7 @@ export class SiteAnalyzer {
         for (const site of this.sites.values()) this.finalize(site, 'Run is shutting down');
         this.crawler.stop('All websites processed.');
         if (this.runPromise) {
-            const timeout = new Promise((resolve) => setTimeout(resolve, 15_000));
-            await Promise.race([this.runPromise, timeout]);
+            await within(this.runPromise, 15_000);
             this.crawler.autoscaledPool?.abort().catch(() => undefined);
         }
         await this.crawler.teardown().catch(() => undefined);
@@ -415,25 +283,28 @@ export class SiteAnalyzer {
     analyze(target: SiteTarget): Promise<DatasetOutput> {
         return new Promise<DatasetOutput>((resolve) => {
             const id = `s${++this.siteCounter}`;
+            const startHost = new URL(target.startUrl).hostname;
             const site: SiteState = {
                 id,
                 target,
                 pending: 0,
                 finalizing: false,
                 // Only retry on www. for an apex host that failed DNS (never for subdomains, www hosts or IPs).
-                triedWww: (() => {
-                    const hostname = new URL(target.startUrl).hostname;
-                    return hostname.startsWith('www.') || hostname !== target.domain || /^[\d.]+$/.test(hostname);
-                })(),
+                triedWww: startHost.startsWith('www.') || startHost !== target.rootDomain || /^[\d.]+$/.test(startHost),
                 triedHttp: target.startUrl.startsWith('http:'),
                 httpsFallbackReason: null,
                 lastHomepageStatus: null,
                 lastHomepageUrl: null,
                 lastHomepageElapsed: null,
                 homepage: null,
-                siteDomain: target.domain,
+                siteHost: target.domain,
+                rootDomain: target.rootDomain,
+                country: undefined,
                 pages: [],
                 failedPages: [],
+                queued: new Set(),
+                siteFiles: null,
+                earlyLinks: null,
                 unreachable: null,
                 watchdog: null,
                 resolve,
@@ -441,9 +312,11 @@ export class SiteAnalyzer {
             this.sites.set(id, site);
 
             // Safety net: a single site can never hold the run hostage.
+            const linkBatches = Math.ceil(this.options.maxLinksToCheckPerSite / 5) + 1;
             const budgetMs =
                 (this.options.requestTimeoutSecs * 1000 + 5_000) * (3 + this.options.maxPagesPerSite) +
-                (this.options.checkBrokenLinks ? (this.options.requestTimeoutSecs * 1000 + 2_000) * 2 * Math.ceil(this.options.maxLinksToCheckPerSite / 5) : 0) +
+                (this.options.checkBrokenLinks ? (this.linkTimeoutMs * 2 + 1_000) * linkBatches : 0) +
+                this.sideTimeoutMs +
                 30_000;
             site.watchdog = setTimeout(() => this.finalize(site, `Analysis exceeded ${Math.round(budgetMs / 1000)} s safety limit`), budgetMs);
             site.watchdog.unref?.();
@@ -452,9 +325,9 @@ export class SiteAnalyzer {
         });
     }
 
-    private async enqueue(site: SiteState, url: string, role: PageRole): Promise<void> {
+    private async enqueue(site: SiteState, url: string, role: PageRole, category?: PageCategory): Promise<void> {
         site.pending++;
-        const userData: RequestUserData = { siteId: site.id, role };
+        const userData: RequestUserData = { siteId: site.id, role, ...(category ? { category } : {}) };
         try {
             await this.crawler.addRequests([{ url, uniqueKey: `${this.runNonce}|${site.id}|${role}|${url}`, userData }]);
         } catch (error) {
@@ -466,25 +339,28 @@ export class SiteAnalyzer {
         }
     }
 
-    private getSite(userData: unknown): { site: SiteState; role: PageRole } | null {
+    private getSite(userData: unknown): { site: SiteState; role: PageRole; category: PageKind } | null {
         const data = userData as Partial<RequestUserData> | undefined;
         if (!data?.siteId) return null;
         const site = this.sites.get(data.siteId);
         if (!site || site.finalizing) return null;
-        return { site, role: data.role === 'homepage' ? 'homepage' : 'page' };
+        const role = data.role === 'homepage' ? 'homepage' : 'page';
+        return { site, role, category: role === 'homepage' ? 'home' : (data.category ?? 'services') };
     }
 
     private async handlePage(ctx: CheerioCrawlingContext): Promise<void> {
         const { request, response, body } = ctx;
         const found = this.getSite(request.userData);
         if (!found) return; // stale request (e.g. left in the queue from before a migration)
-        const { site, role } = found;
+        const { site, role, category } = found;
+        const extra = ctx as unknown as { htmlBytes?: number; htmlTruncated?: boolean };
 
         const started = this.startTimes.get(request.uniqueKey);
         this.startTimes.delete(request.uniqueKey);
         const elapsed = started ? Date.now() - started : null;
         const status = response.statusCode ?? 0;
         const finalUrl = request.loadedUrl ?? request.url;
+        const year = this.now().getFullYear();
 
         try {
             if (role === 'homepage') {
@@ -505,14 +381,22 @@ export class SiteAnalyzer {
 
                 const html = typeof body === 'string' ? body : body.toString('utf8');
                 const $ = cheerio.load(html);
-                const signals = analyzePage({ url: finalUrl, html, $, headers: response.headers, htmlTruncated: Buffer.byteLength(html) >= MAX_HTML_BYTES - 4 }, this.now().getFullYear());
-                site.homepage = { url: request.url, finalUrl, status, responseTimeMs: elapsed ?? 0, signals };
-                site.siteDomain = getRootDomain(new URL(finalUrl).hostname);
+                // Lock the crawl to the exact host the homepage was served from (www. is ignored).
+                site.siteHost = hostKey(finalUrl);
+                site.rootDomain = getRootDomain(new URL(finalUrl).hostname);
+                const signals = analyzePage(
+                    { url: finalUrl, html, $, headers: response.headers, kind: 'home', siteRootDomain: site.rootDomain, htmlBytes: extra.htmlBytes, htmlTruncated: extra.htmlTruncated },
+                    year,
+                );
+                site.country = signals.country as CountryCode;
+                site.homepage = { url: request.url, finalUrl, status, responseTimeMs: elapsed ?? 0, headers: response.headers, signals };
                 site.pages.push(signals);
 
-                const extra = Math.max(0, this.options.maxPagesPerSite - 1);
-                const candidates = selectCandidatePages(extractLinks($, finalUrl), finalUrl, site.siteDomain, extra, new Set([finalUrl, request.url]));
-                for (const candidate of candidates) await this.enqueue(site, candidate.url, 'page');
+                const extraPages = Math.max(0, this.options.maxPagesPerSite - 1);
+                const candidates = selectCandidatePages(extractLinks($, finalUrl), finalUrl, site.siteHost, extraPages, new Set([finalUrl, request.url]));
+                site.queued = new Set([finalUrl, request.url, ...candidates.map((c) => c.url)].map(canonicalizeUrl));
+                this.startSideChecks(site, signals);
+                for (const candidate of candidates) await this.enqueue(site, candidate.url, 'page', candidate.category);
                 return;
             }
 
@@ -521,11 +405,26 @@ export class SiteAnalyzer {
                 site.failedPages.push({ url: request.url, status, error: null });
                 return;
             }
-            if (!isSameSite(finalUrl, site.siteDomain)) return; // redirected off-site; not this business's page
-            if (site.pages.some((p) => canonicalizeUrl(p.url) === canonicalizeUrl(finalUrl))) return; // redirected to an already-analyzed page
+            if (!isSameHost(finalUrl, site.siteHost)) return; // redirected to another host: not this site's page
+            if (site.pages.some((p) => canonicalizeUrl(p.url) === canonicalizeUrl(finalUrl))) return; // redirected to an analyzed page
             const html = typeof body === 'string' ? body : body.toString('utf8');
             const $ = cheerio.load(html);
-            site.pages.push(analyzePage({ url: finalUrl, html, $, headers: response.headers, htmlTruncated: Buffer.byteLength(html) >= MAX_HTML_BYTES - 4 }, this.now().getFullYear()));
+            site.pages.push(
+                analyzePage(
+                    {
+                        url: finalUrl,
+                        html,
+                        $,
+                        headers: response.headers,
+                        kind: category,
+                        country: site.country,
+                        siteRootDomain: site.rootDomain,
+                        htmlBytes: extra.htmlBytes,
+                        htmlTruncated: extra.htmlTruncated,
+                    },
+                    year,
+                ),
+            );
         } catch (error) {
             // Let crawlee retry / route to failedRequestHandler; pending is decremented there.
             if (role === 'homepage' && status >= 500 && request.retryCount < 1) throw error;
@@ -539,6 +438,24 @@ export class SiteAnalyzer {
                 this.maybeFinalize(site);
             }
         }
+    }
+
+    /** Kicks off robots.txt / sitemap.xml / GTM and homepage link checks while internal pages are still crawling. */
+    private startSideChecks(site: SiteState, home: PageSignals): void {
+        const homepage = site.homepage!;
+        const gtmId = home.gtmIds[0] ?? null;
+        site.siteFiles = fetchSiteFiles(new URL(homepage.finalUrl).origin, this.textFetcher, { timeoutMs: this.sideTimeoutMs, gtmId }).catch(() =>
+            unknownSiteFiles(gtmId),
+        );
+
+        if (!this.options.checkBrokenLinks || this.options.maxLinksToCheckPerSite <= 0) return;
+        const internal: LinkToCheck[] = home.links.filter((l) => isSameHost(l, site.siteHost)).map((url) => ({ url, foundOnPage: home.url, internal: true }));
+        const toCheck = selectLinksToCheck(internal, this.options.maxLinksToCheckPerSite, site.queued);
+        if (toCheck.length === 0) return;
+        site.earlyLinks = {
+            urls: new Set(toCheck.map((l) => canonicalizeUrl(l.url))),
+            promise: checkLinks(toCheck, { maxLinks: toCheck.length, timeoutMs: this.linkTimeoutMs, concurrency: 5, fetcher: this.linkFetcher }),
+        };
     }
 
     private async handleFailed(request: { url: string; userData: unknown; uniqueKey: string }, error: Error): Promise<void> {
@@ -566,8 +483,8 @@ export class SiteAnalyzer {
                 url.protocol = 'http:';
                 await this.enqueue(site, url.toString(), 'homepage');
             } else {
-                const error2 = site.httpsFallbackReason && site.httpsFallbackReason !== reason ? `${reason} (HTTPS: ${site.httpsFallbackReason})` : reason;
-                site.unreachable = { status: null, error: error2, blocked: false };
+                const combined = site.httpsFallbackReason && site.httpsFallbackReason !== reason ? `${reason} (HTTPS: ${site.httpsFallbackReason})` : reason;
+                site.unreachable = { status: null, error: combined, blocked: false };
             }
         } else {
             site.failedPages.push({ url: request.url, status: null, error: describeError(error) });
@@ -590,6 +507,7 @@ export class SiteAnalyzer {
             .catch((error: unknown) => {
                 log.warning(`Result assembly failed for ${site.target.inputUrl}: ${describeError(error)}`);
                 const signals = unreachableSignals({
+                    target: site.target,
                     finalUrl: site.lastHomepageUrl,
                     status: site.lastHomepageStatus,
                     error: `Internal analysis error: ${describeError(error)}`,
@@ -597,7 +515,7 @@ export class SiteAnalyzer {
                     responseTimeMs: site.lastHomepageElapsed,
                     httpsFallbackReason: site.httpsFallbackReason,
                 });
-                return buildDatasetRow(site.target, signals, scoreSite(signals), this.now());
+                return buildDatasetRow(site.target, signals, scoreSite(signals, this.mode), this.now(), this.mode);
             })
             .then((row) => site.resolve(row));
     }
@@ -607,6 +525,7 @@ export class SiteAnalyzer {
         if (!site.homepage) {
             const failure = site.unreachable ?? { status: site.lastHomepageStatus, error: abortReason ?? 'No response from homepage', blocked: false };
             const signals = unreachableSignals({
+                target,
                 finalUrl: site.lastHomepageUrl ?? target.startUrl,
                 status: failure.status,
                 error: failure.error,
@@ -614,10 +533,15 @@ export class SiteAnalyzer {
                 responseTimeMs: site.lastHomepageElapsed,
                 httpsFallbackReason: site.httpsFallbackReason,
             });
-            return buildDatasetRow(target, signals, scoreSite(signals), this.now());
+            return buildDatasetRow(target, signals, scoreSite(signals, this.mode), this.now(), this.mode);
         }
 
         const homepage = site.homepage;
+        const gtmId = homepage.signals.gtmIds[0] ?? null;
+        // Side checks are individually time-boxed; on an aborted site wait only briefly.
+        const sideWaitMs = abortReason ? 2_000 : this.sideTimeoutMs * 2 + 5_000;
+        const siteFilesPromise = site.siteFiles ? within(site.siteFiles, sideWaitMs).then((r) => r ?? unknownSiteFiles(gtmId)) : Promise.resolve(unknownSiteFiles(gtmId));
+
         const brokenLinks: BrokenLink[] = [];
         let linksChecked = 0;
         const checkEnabled = this.options.checkBrokenLinks;
@@ -630,27 +554,33 @@ export class SiteAnalyzer {
                 }
             }
 
-            const crawled = new Set<string>([...site.pages.map((p) => p.url), ...site.failedPages.map((f) => f.url), homepage.url, homepage.finalUrl]);
-            const candidates: LinkToCheck[] = [];
-            for (const page of site.pages) {
-                for (const link of page.links) {
-                    candidates.push({ url: link, foundOnPage: page.url, internal: isSameSite(link, site.siteDomain) });
-                }
+            const linkWaitMs = abortReason ? 2_000 : (this.linkTimeoutMs * 2 + 1_000) * (Math.ceil(this.options.maxLinksToCheckPerSite / 5) + 1);
+            const early = site.earlyLinks ? await within(site.earlyLinks.promise, linkWaitMs) : null;
+            if (early) {
+                brokenLinks.push(...early.brokenLinks);
+                linksChecked += early.checkedCount;
             }
-            const toCheck = selectLinksToCheck(candidates, this.options.maxLinksToCheckPerSite, crawled);
-            if (toCheck.length > 0 && !abortReason) {
-                const result = await checkLinks(toCheck, {
-                    maxLinks: this.options.maxLinksToCheckPerSite,
-                    timeoutMs: this.options.requestTimeoutSecs * 1000,
-                    concurrency: 5,
-                    fetcher: this.linkFetcher,
-                });
-                brokenLinks.push(...result.brokenLinks);
-                linksChecked = result.checkedCount;
+
+            const remaining = this.options.maxLinksToCheckPerSite - (site.earlyLinks?.urls.size ?? 0);
+            if (remaining > 0 && !abortReason) {
+                const skip = new Set<string>([
+                    ...site.queued,
+                    ...(site.earlyLinks?.urls ?? []),
+                    ...site.pages.map((p) => p.url),
+                    ...site.failedPages.map((f) => f.url),
+                ]);
+                const candidates: LinkToCheck[] = site.pages.flatMap((page) => page.links.map((url) => ({ url, foundOnPage: page.url, internal: isSameHost(url, site.siteHost) })));
+                const toCheck = selectLinksToCheck(candidates, remaining, skip);
+                if (toCheck.length > 0) {
+                    const result = await checkLinks(toCheck, { maxLinks: remaining, timeoutMs: this.linkTimeoutMs, concurrency: 5, fetcher: this.linkFetcher });
+                    brokenLinks.push(...result.brokenLinks);
+                    linksChecked += result.checkedCount;
+                }
             }
         }
 
         const signals = aggregateSignals({
+            target,
             homepage,
             pages: site.pages,
             brokenLinks,
@@ -658,9 +588,9 @@ export class SiteAnalyzer {
             linksChecked,
             httpsFallbackReason: site.httpsFallbackReason,
             currentYear: this.now().getFullYear(),
-            inputDomain: target.domain,
+            siteFiles: await siteFilesPromise,
             failedPages: site.failedPages.length,
         });
-        return buildDatasetRow(target, signals, scoreSite(signals), this.now());
+        return buildDatasetRow(target, signals, scoreSite(signals, this.mode), this.now(), this.mode);
     }
 }

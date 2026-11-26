@@ -22,6 +22,15 @@ describe('parseInput', () => {
         expect(input.startUrls).toEqual([{ url: 'https://x.com' }, { requestsFromUrl: 'https://list.txt' }, { url: 'y.com' }]);
     });
 
+    it('accepts the four business modes and falls back to local-service', () => {
+        expect(parseInput({ businessMode: 'ecommerce' }).businessMode).toBe('ecommerce');
+        expect(parseInput({ businessMode: ' B2B-SaaS ' }).businessMode).toBe('b2b-saas');
+        expect(parseInput({ businessMode: 'general' }).businessMode).toBe('general');
+        expect(parseInput({ businessMode: 'restaurants' }).businessMode).toBe('local-service');
+        expect(parseInput({ businessMode: 42 }).businessMode).toBe('local-service');
+        expect(parseInput({}).businessMode).toBe('local-service');
+    });
+
     it('detects whether a proxy is requested', () => {
         expect(wantsProxy({ useApifyProxy: false })).toBe(false);
         expect(wantsProxy({ useApifyProxy: true })).toBe(true);
