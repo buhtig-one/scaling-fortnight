@@ -1,0 +1,371 @@
+{
+    "actorSpecification": 1,
+    "fields": {
+        "type": "object",
+        "properties": {
+            "inputUrl": {
+                "type": "string"
+            },
+            "finalUrl": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "domain": {
+                "type": "string"
+            },
+            "opportunityScore": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+            },
+            "priorityTier": {
+                "type": "string",
+                "enum": [
+                    "High",
+                    "Medium",
+                    "Low"
+                ]
+            },
+            "pitchSummary": {
+                "type": "string"
+            },
+            "isReachable": {
+                "type": "boolean"
+            },
+            "httpStatus": {
+                "type": [
+                    "integer",
+                    "null"
+                ]
+            },
+            "errorMessage": {
+                "type": [
+                    "string",
+                    "null"
+                ]
+            },
+            "usesHttps": {
+                "type": [
+                    "boolean",
+                    "null"
+                ]
+            },
+            "responseTimeMs": {
+                "type": [
+                    "integer",
+                    "null"
+                ]
+            },
+            "hasMobileViewport": {
+                "type": "boolean"
+            },
+            "hasOnlineBooking": {
+                "type": "boolean"
+            },
+            "bookingProviders": {
+                "type": "string"
+            },
+            "hasContactForm": {
+                "type": "boolean"
+            },
+            "hasQuoteForm": {
+                "type": "boolean"
+            },
+            "hasLiveChat": {
+                "type": "boolean"
+            },
+            "chatProviders": {
+                "type": "string"
+            },
+            "hasClickToCall": {
+                "type": "boolean"
+            },
+            "hasEmailLink": {
+                "type": "boolean"
+            },
+            "contactPhones": {
+                "type": "string"
+            },
+            "contactEmails": {
+                "type": "string"
+            },
+            "brokenLinksCount": {
+                "type": [
+                    "integer",
+                    "null"
+                ]
+            },
+            "hasTitle": {
+                "type": "boolean"
+            },
+            "hasMetaDescription": {
+                "type": "boolean"
+            },
+            "hasH1": {
+                "type": "boolean"
+            },
+            "hasOpenGraph": {
+                "type": "boolean"
+            },
+            "hasFavicon": {
+                "type": "boolean"
+            },
+            "hasAnalytics": {
+                "type": "boolean"
+            },
+            "analyticsTools": {
+                "type": "string"
+            },
+            "outdatedCopyright": {
+                "type": "boolean"
+            },
+            "copyrightYear": {
+                "type": [
+                    "integer",
+                    "null"
+                ]
+            },
+            "detectedPlatform": {
+                "type": "string"
+            },
+            "pagesAnalyzed": {
+                "type": "integer"
+            },
+            "topIssues": {
+                "type": "string"
+            },
+            "analyzedAt": {
+                "type": "string"
+            },
+            "issues": {
+                "type": "array"
+            },
+            "brokenLinks": {
+                "type": "array"
+            },
+            "analyzedPages": {
+                "type": "array"
+            },
+            "analysisNotes": {
+                "type": "string"
+            }
+        },
+        "required": [
+            "inputUrl",
+            "domain",
+            "opportunityScore",
+            "priorityTier",
+            "pitchSummary",
+            "isReachable",
+            "analyzedAt"
+        ]
+    },
+    "views": {
+        "overview": {
+            "title": "Opportunities overview",
+            "description": "One row per website, sortable by Opportunity Score.",
+            "transformation": {
+                "fields": [
+                    "domain",
+                    "opportunityScore",
+                    "priorityTier",
+                    "pitchSummary",
+                    "finalUrl",
+                    "isReachable",
+                    "httpStatus",
+                    "usesHttps",
+                    "hasMobileViewport",
+                    "hasContactForm",
+                    "hasQuoteForm",
+                    "hasOnlineBooking",
+                    "bookingProviders",
+                    "hasLiveChat",
+                    "brokenLinksCount",
+                    "responseTimeMs",
+                    "copyrightYear",
+                    "detectedPlatform",
+                    "contactPhones",
+                    "contactEmails",
+                    "topIssues"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "domain": {
+                        "label": "Domain",
+                        "format": "text"
+                    },
+                    "opportunityScore": {
+                        "label": "Score",
+                        "format": "number"
+                    },
+                    "priorityTier": {
+                        "label": "Tier",
+                        "format": "text"
+                    },
+                    "pitchSummary": {
+                        "label": "Pitch summary",
+                        "format": "text"
+                    },
+                    "finalUrl": {
+                        "label": "Final URL",
+                        "format": "link"
+                    },
+                    "isReachable": {
+                        "label": "Reachable",
+                        "format": "boolean"
+                    },
+                    "httpStatus": {
+                        "label": "HTTP",
+                        "format": "number"
+                    },
+                    "usesHttps": {
+                        "label": "HTTPS",
+                        "format": "boolean"
+                    },
+                    "hasMobileViewport": {
+                        "label": "Mobile viewport",
+                        "format": "boolean"
+                    },
+                    "hasContactForm": {
+                        "label": "Contact form",
+                        "format": "boolean"
+                    },
+                    "hasQuoteForm": {
+                        "label": "Quote form",
+                        "format": "boolean"
+                    },
+                    "hasOnlineBooking": {
+                        "label": "Online booking",
+                        "format": "boolean"
+                    },
+                    "bookingProviders": {
+                        "label": "Booking tools",
+                        "format": "text"
+                    },
+                    "hasLiveChat": {
+                        "label": "Live chat",
+                        "format": "boolean"
+                    },
+                    "brokenLinksCount": {
+                        "label": "Broken links",
+                        "format": "number"
+                    },
+                    "responseTimeMs": {
+                        "label": "Load (ms)",
+                        "format": "number"
+                    },
+                    "copyrightYear": {
+                        "label": "© year",
+                        "format": "number"
+                    },
+                    "detectedPlatform": {
+                        "label": "Platform",
+                        "format": "text"
+                    },
+                    "contactPhones": {
+                        "label": "Phones",
+                        "format": "text"
+                    },
+                    "contactEmails": {
+                        "label": "Emails",
+                        "format": "text"
+                    },
+                    "topIssues": {
+                        "label": "Top issues",
+                        "format": "text"
+                    }
+                }
+            }
+        },
+        "issues": {
+            "title": "Issues & evidence",
+            "description": "Every scored finding with the exact evidence behind it.",
+            "transformation": {
+                "fields": [
+                    "domain",
+                    "opportunityScore",
+                    "priorityTier",
+                    "issues"
+                ],
+                "unwind": [
+                    "issues"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "domain": {
+                        "label": "Domain",
+                        "format": "text"
+                    },
+                    "opportunityScore": {
+                        "label": "Score",
+                        "format": "number"
+                    },
+                    "priorityTier": {
+                        "label": "Tier",
+                        "format": "text"
+                    },
+                    "code": {
+                        "label": "Issue code",
+                        "format": "text"
+                    },
+                    "severity": {
+                        "label": "Severity",
+                        "format": "text"
+                    },
+                    "title": {
+                        "label": "Issue",
+                        "format": "text"
+                    },
+                    "evidence": {
+                        "label": "Evidence",
+                        "format": "text"
+                    },
+                    "points": {
+                        "label": "Points",
+                        "format": "number"
+                    }
+                }
+            }
+        },
+        "brokenLinks": {
+            "title": "Broken links",
+            "description": "Each broken link with its status and the page where it was found.",
+            "transformation": {
+                "fields": [
+                    "domain",
+                    "brokenLinks"
+                ],
+                "unwind": [
+                    "brokenLinks"
+                ]
+            },
+            "display": {
+                "component": "table",
+                "properties": {
+                    "domain": {
+                        "label": "Domain",
+                        "format": "text"
+                    },
+                    "url": {
+                        "label": "Broken URL",
+                        "format": "link"
+                    },
+                    "status": {
+                        "label": "Status",
+                        "format": "text"
+                    },
+                    "foundOnPage": {
+                        "label": "Found on page",
+                        "format": "link"
+                    }
+                }
+            }
+        }
+    }
+}

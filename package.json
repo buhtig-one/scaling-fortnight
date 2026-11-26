@@ -1,0 +1,35 @@
+{
+  "name": "website-opportunity-finder",
+  "version": "1.0.0",
+  "description": "Apify Actor that audits business websites for observable conversion, technical and SEO gaps and scores each one as an agency sales opportunity (0-100).",
+  "type": "module",
+  "main": "dist/main.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "start:dev": "tsx src/main.ts",
+    "start:prod": "node dist/main.js",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "apify": "^3.8.0",
+    "cheerio": "^1.2.0",
+    "crawlee": "^3.18.2",
+    "domhandler": "^5.0.3",
+    "got-scraping": "^4.2.2",
+    "tldts": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "license": "ISC"
+}

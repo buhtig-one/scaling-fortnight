@@ -1,0 +1,12 @@
+.git
+.idea
+.vscode
+node_modules
+dist
+storage
+apify_storage
+crawlee_storage
+coverage
+*.log
+.env
+.DS_Store

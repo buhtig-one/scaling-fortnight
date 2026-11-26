@@ -1,0 +1,7 @@
+{
+    "website-analyzed": {
+        "eventTitle": "Website analyzed",
+        "eventDescription": "Charged once for each website that is fully analyzed and returned as a dataset row (homepage + priority pages, broken-link check, Opportunity Score, pitch). Reachable, unreachable and blocked sites all produce a row. Duplicate root domains are analyzed and charged once.",
+        "eventPriceUsd": 0.02
+    }
+}

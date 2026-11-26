@@ -1,0 +1,86 @@
+{
+    "title": "Website Opportunity Finder input",
+    "description": "Paste the business websites you want to audit. Each site is scored 0-100 on observable, evidence-backed opportunities for web design, CRO, SEO and marketing agencies.",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "websites": {
+            "title": "Websites",
+            "type": "array",
+            "description": "Business website URLs or bare domains, one per line (e.g. <code>https://example.com</code> or <code>myhvacshop.com</code>). Bare domains are tried over HTTPS first, then www. and plain HTTP. Duplicates of the same root domain are analyzed (and charged) only once.",
+            "editor": "stringList",
+            "prefill": [
+                "https://www.example.com",
+                "example.org",
+                "iana.org"
+            ],
+            "sectionCaption": "Websites to analyze",
+            "sectionDescription": "Paste URLs/domains, or point to an Apify request list. Both inputs are merged and deduplicated."
+        },
+        "startUrls": {
+            "title": "Start URLs / request list (optional)",
+            "type": "array",
+            "description": "Optional. Add URLs or link a remote text file with one URL per line (\"Link remote text file\"). Merged with <b>Websites</b> and deduplicated by root domain.",
+            "editor": "requestListSources"
+        },
+        "maxPagesPerSite": {
+            "title": "Max pages per site",
+            "type": "integer",
+            "description": "Maximum pages inspected per website, including the homepage. After the homepage, the Actor prioritizes Contact, Quote/Estimate, Booking/Appointment, Services and About pages linked from it.",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 15,
+            "unit": "pages",
+            "sectionCaption": "Crawl depth & link checks",
+            "sectionDescription": "Higher values find more signals but take longer per site."
+        },
+        "checkBrokenLinks": {
+            "title": "Check broken links",
+            "type": "boolean",
+            "description": "Verify links found on analyzed pages and report HTTP 404/410/5xx, DNS failures and refused connections. Social networks that block bots (LinkedIn, Facebook, Instagram, X, etc.) are skipped so they are never falsely flagged.",
+            "default": true
+        },
+        "maxLinksToCheckPerSite": {
+            "title": "Max links to check per site",
+            "type": "integer",
+            "description": "Cap on links verified per website (internal links first). Keeps runs fast and cheap. Set 0 to only report broken pages found while crawling.",
+            "default": 20,
+            "minimum": 0,
+            "maximum": 50,
+            "unit": "links"
+        },
+        "requestTimeoutSecs": {
+            "title": "Request timeout",
+            "type": "integer",
+            "description": "Timeout for each HTTP request. A slow site can never stall the run.",
+            "default": 15,
+            "minimum": 5,
+            "maximum": 60,
+            "unit": "seconds",
+            "sectionCaption": "Performance & network"
+        },
+        "maxConcurrency": {
+            "title": "Websites in parallel",
+            "type": "integer",
+            "description": "How many websites are analyzed at the same time.",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 30
+        },
+        "proxyConfiguration": {
+            "title": "Proxy configuration",
+            "type": "object",
+            "description": "Optional. Use Apify Proxy (e.g. RESIDENTIAL) for sites that block datacenter IPs. Sites that still block access are reported as 'blocked', never as 'down'.",
+            "editor": "proxy",
+            "default": {
+                "useApifyProxy": false
+            },
+            "prefill": {
+                "useApifyProxy": false
+            }
+        }
+    },
+    "required": [
+        "websites"
+    ]
+}
