@@ -1,6 +1,7 @@
-import type { Input, ProxyInput, RawInput, StartUrlSource } from './types.js';
+import { BUSINESS_MODES, type BusinessMode, type Input, type ProxyInput, type RawInput, type StartUrlSource } from './types.js';
 
 export const DEFAULTS = {
+    businessMode: 'local-service' as BusinessMode,
     maxPagesPerSite: 5,
     checkBrokenLinks: true,
     maxLinksToCheckPerSite: 20,
@@ -41,6 +42,11 @@ function toSources(value: unknown): StartUrlSource[] {
     return out;
 }
 
+function toBusinessMode(value: unknown): BusinessMode {
+    const v = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return (BUSINESS_MODES as readonly string[]).includes(v) ? (v as BusinessMode) : DEFAULTS.businessMode;
+}
+
 /** Validates and defaults raw Actor input. Never throws; bad values fall back to safe defaults. */
 export function parseInput(raw: RawInput | null | undefined): Input {
     const r = raw ?? {};
@@ -48,6 +54,7 @@ export function parseInput(raw: RawInput | null | undefined): Input {
     return {
         websites: toStringList(r.websites),
         startUrls: toSources(r.startUrls),
+        businessMode: toBusinessMode(r.businessMode),
         maxPagesPerSite: clampInt(r.maxPagesPerSite, DEFAULTS.maxPagesPerSite, 1, 15),
         checkBrokenLinks: typeof r.checkBrokenLinks === 'boolean' ? r.checkBrokenLinks : DEFAULTS.checkBrokenLinks,
         maxLinksToCheckPerSite: clampInt(r.maxLinksToCheckPerSite, DEFAULTS.maxLinksToCheckPerSite, 0, 50),

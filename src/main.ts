@@ -17,7 +17,7 @@ import { dedupeKey, normalizeAndDedupe } from './utils/url.js';
 export const CHARGE_EVENT = 'website-analyzed';
 
 interface RunState {
-    /** Root domains already pushed (and charged). Survives migrations / resurrections. */
+    /** Hosts already pushed (and charged). Survives migrations / resurrections. */
     done: string[];
 }
 
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
     const { targets, invalid, duplicates } = normalizeAndDedupe(rawUrls);
 
     if (invalid.length > 0) log.warning(`Skipping ${invalid.length} invalid URL(s): ${invalid.slice(0, 10).join(', ')}${invalid.length > 10 ? ' ...' : ''}`);
-    if (duplicates.length > 0) log.info(`Skipping ${duplicates.length} duplicate domain(s): ${duplicates.slice(0, 10).join(', ')}${duplicates.length > 10 ? ' ...' : ''}`);
+    if (duplicates.length > 0) log.info(`Skipping ${duplicates.length} duplicate host(s): ${duplicates.slice(0, 10).join(', ')}${duplicates.length > 10 ? ' ...' : ''}`);
 
     if (targets.length === 0) {
         await Actor.fail('No valid websites to analyze. Add business URLs or domains (e.g. "example.com") to the "websites" input.');
@@ -86,7 +86,7 @@ async function main(): Promise<void> {
     }
 
     log.info(
-        `Analyzing ${queue.length} website(s): up to ${input.maxPagesPerSite} page(s) each, ` +
+        `Analyzing ${queue.length} website(s) in "${input.businessMode}" mode: up to ${input.maxPagesPerSite} page(s) each, ` +
             `${input.checkBrokenLinks ? `up to ${input.maxLinksToCheckPerSite} link checks` : 'no link checks'}, concurrency ${input.maxConcurrency}.`,
     );
 
@@ -96,6 +96,7 @@ async function main(): Promise<void> {
         maxLinksToCheckPerSite: input.maxLinksToCheckPerSite,
         requestTimeoutSecs: input.requestTimeoutSecs,
         maxConcurrency: input.maxConcurrency,
+        businessMode: input.businessMode,
         proxyConfiguration,
     });
     analyzer.start();
@@ -133,7 +134,7 @@ async function main(): Promise<void> {
                 completed++;
                 tiers[row.priorityTier]++;
                 if (!row.isReachable) unreachable++;
-                log.info(`[${completed}/${total}] ${row.inputUrl} -> ${row.opportunityScore} (${row.priorityTier}) ${row.pitchSummary}`);
+                log.info(`[${completed}/${total}] ${row.domain} -> ${row.opportunityScore} (${row.priorityTier}) ${row.pitchSummary}`);
                 await updateStatus();
             } catch (error) {
                 log.exception(error as Error, `Failed to store result for ${row.inputUrl}`);

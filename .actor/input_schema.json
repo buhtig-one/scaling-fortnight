@@ -1,6 +1,6 @@
 {
     "title": "Website Opportunity Finder input",
-    "description": "Paste the business websites you want to audit. Each site is scored 0-100 on observable, evidence-backed opportunities for web design, CRO, SEO and marketing agencies.",
+    "description": "Paste the business websites you want to audit. Each site is scored 0-100 on observable, evidence-backed opportunities (conversion, technical, SEO, ads) and enriched with business name, emails, phones, social profiles and ad pixels.",
     "type": "object",
     "schemaVersion": 1,
     "properties": {
@@ -22,6 +22,28 @@
             "type": "array",
             "description": "Optional. Add URLs or link a remote text file with one URL per line (\"Link remote text file\"). Merged with <b>Websites</b> and deduplicated by root domain.",
             "editor": "requestListSources"
+        },
+        "businessMode": {
+            "title": "Business type (scoring mode)",
+            "type": "string",
+            "description": "Tailors what counts as an opportunity to the kind of businesses in your list.<br><b>Local service</b>: plumbers, HVAC, dentists, clinics, lawyers, contractors. Heavily values quote forms, online booking, click-to-call, mobile UX and LocalBusiness schema.<br><b>E-commerce</b>: online stores and D2C brands. Never penalizes missing appointment booking or quote forms; prioritizes HTTPS, mobile, speed, analytics/ad pixels, SEO, broken links and live chat.<br><b>B2B / SaaS</b>: software and B2B companies. Never penalizes a missing phone / click-to-call; values demo/contact forms, live chat or meeting booking, SEO/schema, analytics, speed and broken links.<br><b>General</b>: balanced technical, SEO and conversion audit for mixed lists.",
+            "editor": "select",
+            "enum": [
+                "local-service",
+                "ecommerce",
+                "b2b-saas",
+                "general"
+            ],
+            "enumTitles": [
+                "Local service (plumbers, HVAC, dentists, clinics, lawyers, contractors)",
+                "E-commerce (online stores & D2C brands)",
+                "B2B / SaaS (software & B2B companies)",
+                "General (balanced audit for mixed lists)"
+            ],
+            "default": "local-service",
+            "prefill": "local-service",
+            "sectionCaption": "Scoring",
+            "sectionDescription": "Choose the business type so the Opportunity Score, recommended services and pitch fit your offer."
         },
         "maxPagesPerSite": {
             "title": "Max pages per site",
@@ -52,7 +74,7 @@
         "requestTimeoutSecs": {
             "title": "Request timeout",
             "type": "integer",
-            "description": "Timeout for each HTTP request. A slow site can never stall the run.",
+            "description": "Timeout for each page request. robots.txt / sitemap.xml checks use at most 5 s and broken-link checks at most 6 s, so a slow site never stalls the run.",
             "default": 15,
             "minimum": 5,
             "maximum": 60,

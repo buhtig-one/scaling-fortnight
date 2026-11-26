@@ -2,8 +2,8 @@
     "actorSpecification": 1,
     "name": "website-opportunity-finder",
     "title": "Website Opportunity Finder",
-    "description": "Audit business websites for evidence-backed sales opportunities: missing HTTPS, no mobile viewport, no quote/contact form, no online booking, broken links, slow load, outdated footer, weak SEO and missing analytics. Outputs a 0-100 Opportunity Score, priority tier and one-line pitch per site.",
-    "version": "1.0",
+    "description": "Audit business websites over plain HTTP: finds missing HTTPS, mobile issues, no quote/contact/demo forms, no booking or chat, broken links, slow pages, weak SEO and wasted ad spend. Extracts business name, emails, phones, social profiles and ad pixels, and scores each site 0-100 for your niche (local service, e-commerce, B2B/SaaS, general) with recommended services and a one-line pitch.",
+    "version": "2.0",
     "buildTag": "latest",
     "input": "./input_schema.json",
     "storages": {

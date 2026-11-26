@@ -1,9 +1,16 @@
 {
-    "websites": ["https://www.example.com", "example.org", "iana.org"],
+    "websites": [
+        "https://www.example.com",
+        "example.org",
+        "iana.org"
+    ],
+    "businessMode": "local-service",
     "maxPagesPerSite": 5,
     "checkBrokenLinks": true,
     "maxLinksToCheckPerSite": 20,
     "requestTimeoutSecs": 15,
     "maxConcurrency": 3,
-    "proxyConfiguration": { "useApifyProxy": false }
+    "proxyConfiguration": {
+        "useApifyProxy": false
+    }
 }

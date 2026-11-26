@@ -4,7 +4,7 @@ import type { CandidatePage, PageCategory, SiteTarget } from '../types.js';
 
 /** Extensions that are never HTML pages worth inspecting. */
 const NON_HTML_EXTENSIONS =
-    /\.(pdf|jpe?g|png|gif|webp|svg|ico|bmp|tiff?|mp[34]|m4a|mov|avi|wmv|webm|zip|rar|7z|gz|tar|docx?|xlsx?|pptx?|csv|txt|xml|json|rss|atom|css|js|woff2?|ttf|eot|exe|dmg|apk)$/i;
+    /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|bmp|tiff?|mp[34]|m4a|mov|avi|wmv|webm|zip|rar|7z|gz|tar|docx?|xlsx?|pptx?|csv|txt|xml|json|rss|atom|css|js|woff2?|ttf|eot|exe|dmg|apk|ics|vcf)$/i;
 
 /** Ordered by priority: index 0 is most valuable for an opportunity audit. */
 export const PAGE_CATEGORY_PRIORITY: readonly PageCategory[] = ['contact', 'quote', 'booking', 'services', 'about'];
@@ -16,8 +16,8 @@ const CATEGORY_PATTERNS: Record<PageCategory, { path: RegExp; text: RegExp }> = 
         text: /\b(contact|get in touch|reach us|email us|call us)\b/i,
     },
     quote: {
-        path: /(^|[/_-])(quotes?|get-a-quote|free-quote|request-a-quote|estimates?|free-estimate|request-service|consultation|free-consultation|pricing)([/_.-]|$)/i,
-        text: /\b(quote|estimate|free consultation|request (a )?service|get pricing|pricing)\b/i,
+        path: /(^|[/_-])(quotes?|get-a-quote|free-quote|request-a-quote|estimates?|free-estimate|request-service|consultation|free-consultation|pricing|demo|request-demo|request-a-demo|book-a-demo|get-a-demo|schedule-demo|schedule-a-demo|contact-sales|talk-to-sales)([/_.-]|$)/i,
+        text: /\b(quote|estimate|free consultation|request (a )?service|get pricing|pricing|(request|book|get|schedule) a demo|contact sales|talk to sales)\b/i,
     },
     booking: {
         path: /(^|[/_-])(book|booking|bookings|book-now|book-online|schedule|scheduling|schedule-service|appointments?|reserve|reservations?)([/_.-]|$)/i,
@@ -33,8 +33,19 @@ const CATEGORY_PATTERNS: Record<PageCategory, { path: RegExp; text: RegExp }> = 
     },
 };
 
+const DEMO_PATH = /(^|[/_-])(demo|request-demo|request-a-demo|book-a-demo|get-a-demo|schedule-demo|schedule-a-demo|contact-sales|talk-to-sales)([/_.-]|$)/i;
+
 const HOSTNAME_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+export function isIpv4(hostname: string): boolean {
+    return IPV4_RE.test(hostname) && hostname.split('.').every((o) => Number(o) <= 255);
+}
+
+/** `www.example.com` -> `example.com`; anything else unchanged (lowercased, no trailing dot). */
+export function stripWww(hostname: string): string {
+    return hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+}
 
 /**
  * Returns the registrable root domain for a hostname (e.g. `www.shop.example.co.uk` -> `example.co.uk`).
@@ -44,7 +55,35 @@ export function getRootDomain(hostname: string): string {
     const host = hostname.toLowerCase().replace(/\.$/, '');
     const domain = getDomain(host, { allowPrivateDomains: false });
     if (domain) return domain;
-    return host.replace(/^www\./, '');
+    return stripWww(host);
+}
+
+/**
+ * The crawl-scope key of a URL: its exact host without a leading `www.` (port kept when non-default).
+ * `https://www.example.com/a` and `http://example.com/b` share a key; `blog.example.com` does not.
+ */
+export function hostKey(url: string | URL): string {
+    try {
+        const u = typeof url === 'string' ? new URL(url) : url;
+        return `${stripWww(u.hostname)}${u.port ? `:${u.port}` : ''}`;
+    } catch {
+        return '';
+    }
+}
+
+/** True if the URL is on exactly the site's host (treating `host` and `www.host` as the same). */
+export function isSameHost(url: string, siteHostKey: string): boolean {
+    const key = hostKey(url);
+    return key !== '' && key === siteHostKey;
+}
+
+/** True if the URL belongs to the same registrable domain as `rootDomain` (any subdomain). */
+export function isSameRootDomain(url: string, rootDomain: string): boolean {
+    try {
+        return getRootDomain(new URL(url).hostname) === rootDomain;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -82,8 +121,7 @@ export function normalizeWebsite(raw: string): SiteTarget | null {
     if (parsed.username || parsed.password) return null;
 
     const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
-    const isIp = IPV4_RE.test(hostname) && hostname.split('.').every((o) => Number(o) <= 255);
-    if (!isIp) {
+    if (!isIpv4(hostname)) {
         if (!HOSTNAME_RE.test(hostname)) return null;
         const info = parseDomain(hostname);
         if (!info.domain || !info.publicSuffix || (!info.isIcann && !info.isPrivate)) return null;
@@ -95,19 +133,20 @@ export function normalizeWebsite(raw: string): SiteTarget | null {
     return {
         inputUrl,
         startUrl: parsed.toString(),
-        domain: getRootDomain(hostname),
+        hostname,
+        domain: hostKey(parsed),
+        rootDomain: getRootDomain(hostname),
         schemeWasInferred,
     };
 }
 
-/** Dedupe key: the root domain, or `ip:port` for IP hosts (different ports are different sites). */
+/** Dedupe key: the exact host without `www.` (so `blog.example.com` and `example.com` are different sites). */
 export function dedupeKey(target: SiteTarget): string {
-    const { hostname, host } = new URL(target.startUrl);
-    return IPV4_RE.test(hostname) ? host : target.domain;
+    return target.domain;
 }
 
 /**
- * Normalizes a list of raw inputs and deduplicates by root domain (first occurrence wins).
+ * Normalizes a list of raw inputs and deduplicates by host (first occurrence wins).
  */
 export function normalizeAndDedupe(rawUrls: readonly string[]): { targets: SiteTarget[]; invalid: string[]; duplicates: string[] } {
     const targets: SiteTarget[] = [];
@@ -140,7 +179,7 @@ export function resolveHref(href: string | undefined | null, baseUrl: string): s
     if (!href) return null;
     const trimmed = href.trim();
     if (!trimmed || trimmed.startsWith('#')) return null;
-    if (/^(mailto|tel|sms|javascript|data|callto|whatsapp|fax|skype|geo|file|ftp):/i.test(trimmed)) return null;
+    if (/^(mailto|tel|sms|javascript|data|callto|whatsapp|fax|skype|geo|file|ftp|viber|intent):/i.test(trimmed)) return null;
     try {
         const url = new URL(trimmed, baseUrl);
         if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
@@ -161,15 +200,6 @@ export function canonicalizeUrl(url: string): string {
         return u.toString();
     } catch {
         return url;
-    }
-}
-
-/** True if the URL belongs to the same registrable domain as `domain`. */
-export function isSameSite(url: string, domain: string): boolean {
-    try {
-        return getRootDomain(new URL(url).hostname) === domain;
-    } catch {
-        return false;
     }
 }
 
@@ -202,33 +232,39 @@ export function categorizeLink(url: string, anchorText: string): PageCategory | 
     return null;
 }
 
-/** True if a URL path looks like a booking / scheduling page. */
-export function isBookingPath(url: string): boolean {
+function pathMatches(url: string, re: RegExp): boolean {
     try {
-        return CATEGORY_PATTERNS.booking.path.test(new URL(url).pathname.toLowerCase());
+        return re.test(new URL(url).pathname.toLowerCase());
     } catch {
         return false;
     }
 }
 
-/** True if a URL path looks like a quote / estimate page. */
+/** True if a URL path looks like a booking / scheduling page. */
+export function isBookingPath(url: string): boolean {
+    return pathMatches(url, CATEGORY_PATTERNS.booking.path);
+}
+
+/** True if a URL path looks like a quote / estimate / demo / pricing page. */
 export function isQuotePath(url: string): boolean {
-    try {
-        return CATEGORY_PATTERNS.quote.path.test(new URL(url).pathname.toLowerCase());
-    } catch {
-        return false;
-    }
+    return pathMatches(url, CATEGORY_PATTERNS.quote.path);
+}
+
+/** True if a URL path looks like a B2B demo / sales page. */
+export function isDemoPath(url: string): boolean {
+    return pathMatches(url, DEMO_PATH);
 }
 
 /**
  * Picks up to `limit` high-signal internal pages from a homepage's links.
+ * Only links on exactly the site's host qualify (`www.` is ignored; other subdomains never do).
  * Selection is round-robin across categories (contact -> quote -> booking -> services -> about)
  * so a small budget still covers the most diverse set of conversion pages.
  */
 export function selectCandidatePages(
     links: ReadonlyArray<{ href: string; text: string }>,
     baseUrl: string,
-    domain: string,
+    siteHostKey: string,
     limit: number,
     exclude: ReadonlySet<string> = new Set(),
 ): CandidatePage[] {
@@ -239,7 +275,7 @@ export function selectCandidatePages(
     for (const { href, text } of links) {
         const resolved = resolveHref(href, baseUrl);
         if (!resolved) continue;
-        if (!isSameSite(resolved, domain) || isLikelyAsset(resolved)) continue;
+        if (!isSameHost(resolved, siteHostKey) || isLikelyAsset(resolved)) continue;
         const canonical = canonicalizeUrl(resolved);
         if (seen.has(canonical)) continue;
         const category = categorizeLink(resolved, text);
