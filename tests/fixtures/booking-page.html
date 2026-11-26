@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><head><meta name="viewport" content="width=device-width"><title>Book an Appointment</title></head>
+<body>
+<h1>Book Your Appointment</h1>
+<form action="/api/appointments" method="post">
+  <input type="text" name="client_name" placeholder="Name">
+  <input type="tel" name="phone" placeholder="Phone">
+  <input type="date" name="preferred_date">
+  <select name="preferred_time"><option>9:00</option><option>10:00</option></select>
+  <button type="submit">Request Booking</button>
+</form>
+</body></html>

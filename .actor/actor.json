@@ -1,0 +1,16 @@
+{
+    "actorSpecification": 1,
+    "name": "website-opportunity-finder",
+    "title": "Website Opportunity Finder",
+    "description": "Audit business websites for evidence-backed sales opportunities: missing HTTPS, no mobile viewport, no quote/contact form, no online booking, broken links, slow load, outdated footer, weak SEO and missing analytics. Outputs a 0-100 Opportunity Score, priority tier and one-line pitch per site.",
+    "version": "1.0",
+    "buildTag": "latest",
+    "input": "./input_schema.json",
+    "storages": {
+        "dataset": "./dataset_schema.json"
+    },
+    "dockerfile": "../Dockerfile",
+    "readme": "../README.md",
+    "minMemoryMbytes": 512,
+    "maxMemoryMbytes": 2048
+}
